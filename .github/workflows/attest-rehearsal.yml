@@ -1,0 +1,47 @@
+name: Rehearse candidate attestation
+
+on: workflow_dispatch
+
+permissions: {}
+
+jobs:
+  attest-fixture:
+    if: github.repository == 'EchoOfDawn/instar-attestation-rehearsal' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Generate a synthetic tarball and predicate
+        shell: bash
+        run: |
+          mkdir fixture evidence
+          printf 'Synthetic attestation rehearsal only\n' > fixture/README.txt
+          tar -czf evidence/instar-0.0.0-rehearsal.tgz -C fixture README.txt
+          sha512="$(sha512sum evidence/instar-0.0.0-rehearsal.tgz | cut -d ' ' -f 1)"
+          jq -n --arg sha512 "$sha512" --arg runId "$GITHUB_RUN_ID" \
+            --arg signingAttempt "$GITHUB_RUN_ATTEMPT" \
+            '{sourceSha:"0000000000000000000000000000000000000000",
+              sourceTree:"0000000000000000000000000000000000000000",
+              runId:$runId,signingAttempt:$signingAttempt,sha512:$sha512,
+              package:"instar",version:"0.0.0-rehearsal"}' > fixture/predicate.json
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        id: attest
+        with:
+          subject-path: evidence/instar-0.0.0-rehearsal.tgz
+          predicate-type: https://instar.sh/attestations/candidate-delivery/v1
+          predicate-path: fixture/predicate.json
+          create-storage-record: false
+      - name: Collect the signed bundle
+        shell: bash
+        env:
+          BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
+        run: cp -- "$BUNDLE_PATH" evidence/bundle.jsonl
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rehearsal-evidence-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 1
